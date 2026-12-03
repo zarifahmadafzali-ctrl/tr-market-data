@@ -50,10 +50,32 @@ If a token was ever printed in a Cloudflare or CI build log, **rotate it** in Gi
 
 ## Deploy
 
+### Local
+
 ```bash
 cd worker
 npx wrangler deploy
 ```
+
+### Cloudflare Workers Builds (Git-connected)
+
+The dashboard often clones the **repo root**. A root `wrangler.toml` points `main` at `worker/src/index.mjs` so this works:
+
+```text
+Deploy command: npx wrangler deploy
+```
+
+Recommended dashboard settings:
+
+| Setting | Value |
+|---------|--------|
+| Root directory | *(leave empty / repo root)* **or** `worker` |
+| Build command | *(empty — do not run `pip install` for the Worker)* |
+| Deploy command | `npx wrangler deploy` |
+
+If Root directory is set to `worker`, use the `worker/wrangler.toml` only (`main = "src/index.mjs"`).
+
+Do **not** use `pip install -r requirements.txt` as the Worker build step; that is for the Python Actions engine, not the Worker.
 
 Local `[vars]` keep repo paths aligned with the dashboard so deploys do not strip those settings.
 

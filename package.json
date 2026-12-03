@@ -1,0 +1,9 @@
+{
+  "name": "tr-market-data",
+  "private": true,
+  "description": "TR Market Data — Cloudflare Worker entry lives in worker/",
+  "scripts": {
+    "deploy:worker": "npx wrangler deploy",
+    "test:worker": "node --test worker/test/worker_logic.test.mjs"
+  }
+}
