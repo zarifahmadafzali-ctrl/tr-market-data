@@ -23,7 +23,7 @@ test("parseGet range and kind", () => {
 });
 
 test("parseGet rejects inverted range", () => {
-  assert.equal(mod.parseGet("/get US30 2024-06-10 2024-06-01"), null);
+  const inv = mod.parseGet("/get US30 2024-06-10 2024-06-01"); assert.ok(inv && inv.error === "bad_range");
 });
 
 test("parseGet rejects date used as symbol (missing SYMBOL)", () => {
@@ -130,4 +130,37 @@ test("supportedSymbolsList includes US30 alias", () => {
   const list = mod.supportedSymbolsList().join("\n");
   assert.match(list, /US30/);
   assert.match(list, /USA30IDXUSD/);
+});
+
+test("isValidIsoDay rejects impossible calendar days", () => {
+  assert.equal(mod.isValidIsoDay("2023-06-30"), true);
+  assert.equal(mod.isValidIsoDay("2023-06-31"), false);
+  assert.equal(mod.isValidIsoDay("2024-02-29"), true);
+  assert.equal(mod.isValidIsoDay("2023-02-29"), false);
+  assert.equal(mod.isValidIsoDay("2023-04-01"), true);
+});
+
+test("parseGet rejects invalid end date without crashing", () => {
+  const p = mod.parseGet("/get US30 2023-04-01 2023-06-31 tick");
+  assert.ok(p && p.error === "bad_date");
+  assert.match(p.message, /2023-06-31/);
+});
+
+test("daysInMonth and weekend marker helpers", () => {
+  assert.equal(mod.daysInMonth(2023, 6), 30);
+  assert.equal(mod.daysInMonth(2024, 2), 29);
+  assert.equal(mod.isLikelyEmptySessionDay("2023-04-01"), true); // Saturday
+  assert.equal(mod.isLikelyEmptySessionDay("2023-04-03"), false); // Monday
+});
+
+test("parseWizardCallback and keyboards", () => {
+  assert.deepEqual(mod.parseWizardCallback("w:sym:US30"), { step: "sym", symbol: "US30" });
+  assert.equal(mod.parseWizardCallback("w:sy:US30:2023").year, "2023");
+  assert.equal(mod.parseWizardCallback("w:sd:US30:2023:04:01").day, "01");
+  assert.equal(mod.parseWizardCallback("w:k:US30:2023-04-03:2023-04-07:tick").kind, "tick");
+  const daysKb = mod.kbWizardDays("w:sd:US30:2023:06", 2023, 6);
+  const labels = daysKb.inline_keyboard.flat().map((b) => b.text);
+  assert.ok(labels.includes("30"));
+  assert.ok(!labels.includes("31"));
+  assert.ok(labels.some((t) => String(t).includes("·"))); // weekend mark
 });

@@ -46,7 +46,14 @@ def _daterange(start: date, end: date) -> list[date]:
 
 
 def _parse_day(s: str) -> date:
-    return date.fromisoformat(s[:10])
+    """Parse YYYY-MM-DD; raise ValueError with a clear message on impossible calendar days."""
+    raw = str(s or "").strip()[:10]
+    try:
+        return date.fromisoformat(raw)
+    except ValueError as e:
+        raise ValueError(
+            f"invalid calendar date {raw!r} (e.g. 2023-06-31 does not exist; use 2023-06-30)"
+        ) from e
 
 
 def default_day_runner(symbol: str, day: date, *, data_root, db_path, provider: str, force: bool = False) -> dict[str, Any]:
@@ -155,8 +162,49 @@ def process_request(
     """Run one queue request day-by-day until done, failed, or time budget exhausted."""
     rid = str(req["id"])
     symbol = str(req["symbol"])
-    start = _parse_day(str(req["start"]))
-    end = _parse_day(str(req["end"]))
+    try:
+        start = _parse_day(str(req["start"]))
+        end = _parse_day(str(req["end"]))
+    except ValueError as e:
+        log.error("request %s invalid dates start=%r end=%r: %s", rid, req.get("start"), req.get("end"), e)
+        try:
+            queue.update(
+                rid,
+                lambda r: {
+                    **r,
+                    "status": STATUS_FAILED,
+                    "error": str(e),
+                    "finished_at": utc_now_iso(),
+                },
+                message=f"queue: {rid} invalid dates",
+            )
+        except Exception as ue:  # noqa: BLE001
+            log.warning("failed to mark invalid-date request: %s", ue)
+        try:
+            chat = req.get("requester_chat_id")
+            if chat is not None:
+                notifier.send_message(
+                    int(chat),
+                    f"Request {rid[:8]}… failed: invalid date(s).\n"
+                    f"start={req.get('start')} end={req.get('end')}\n"
+                    f"{e}\n"
+                    "Use the Get data menu (year → month → day) so only real calendar days are selected.",
+                )
+        except Exception as ne:  # noqa: BLE001
+            log.warning("notify invalid-date failed: %s", ne)
+        return {"status": "failed", "error": str(e), "progress": {}}
+    if end < start:
+        msg = f"end {end.isoformat()} before start {start.isoformat()}"
+        log.error("request %s %s", rid, msg)
+        try:
+            queue.update(
+                rid,
+                lambda r: {**r, "status": STATUS_FAILED, "error": msg, "finished_at": utc_now_iso()},
+                message=f"queue: {rid} bad range",
+            )
+        except Exception:  # noqa: BLE001
+            pass
+        return {"status": "failed", "error": msg, "progress": {}}
     days = _daterange(start, end)
     next_day_hint = req.get("next_day")
     if next_day_hint:

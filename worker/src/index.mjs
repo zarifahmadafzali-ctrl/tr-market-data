@@ -58,6 +58,54 @@ export function supportedSymbolsList() {
 /** /get SYMBOL YYYY-MM-DD [YYYY-MM-DD] [tick|1s|both] */
 const ISO_DAY = /^\d{4}-\d{2}-\d{2}$/;
 
+/** True calendar day (rejects 2023-06-31, 2024-02-30, etc.). */
+export function isValidIsoDay(s) {
+  if (!ISO_DAY.test(String(s || ""))) return false;
+  const [y, m, d] = String(s).split("-").map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  return dt.getUTCFullYear() === y && dt.getUTCMonth() === m - 1 && dt.getUTCDate() === d;
+}
+
+/** Days in month (1–12). */
+export function daysInMonth(year, month) {
+  const y = Number(year);
+  const m = Number(month);
+  if (!Number.isFinite(y) || m < 1 || m > 12) return 0;
+  return new Date(Date.UTC(y, m, 0)).getUTCDate();
+}
+
+/** 0=Sun … 6=Sat (UTC). */
+export function weekdayUtc(year, month, day) {
+  return new Date(Date.UTC(Number(year), Number(month) - 1, Number(day))).getUTCDay();
+}
+
+/** US cash index sessions are typically empty on Sat/Sun. */
+export function isLikelyEmptySessionDay(iso) {
+  if (!isValidIsoDay(iso)) return false;
+  const [y, m, d] = iso.split("-").map(Number);
+  const wd = weekdayUtc(y, m, d);
+  return wd === 0 || wd === 6;
+}
+
+export function formatIsoDay(year, month, day) {
+  const y = String(year).padStart(4, "0");
+  const m = String(month).padStart(2, "0");
+  const d = String(day).padStart(2, "0");
+  return `${y}-${m}-${d}`;
+}
+
+export function wizardYearOptions() {
+  const nowY = new Date().getUTCFullYear();
+  const years = [];
+  for (let y = nowY; y >= 2015; y -= 1) years.push(y);
+  return years;
+}
+
+const MONTH_LABELS = [
+  "Jan", "Feb", "Mar", "Apr", "May", "Jun",
+  "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+];
+
 export function parseGet(text) {
   const parts = String(text || "").trim().split(/\s+/);
   if (parts.length < 3) return null;
@@ -70,11 +118,21 @@ export function parseGet(text) {
       error: "missing_symbol",
       message:
         "Missing SYMBOL. Use:\n/get SYMBOL YYYY-MM-DD [YYYY-MM-DD] [tick|1s|both]\n\n" +
-        "Example:\n/get US30 2024-12-07 2024-12-14 tick",
+        "Example:\n/get US30 2024-12-07 2024-12-14 tick\n\n" +
+        "Or use Get data → guided year / month / day menu.",
     };
   }
   const start = parts[2];
   if (!ISO_DAY.test(start)) return null;
+  if (!isValidIsoDay(start)) {
+    return {
+      error: "bad_date",
+      message:
+        `Invalid start date: ${start}\n` +
+        "That day does not exist on the calendar (e.g. June has only 30 days).\n" +
+        "Use Get data menu (year → month → day) or a real date like 2023-06-30.",
+    };
+  }
   let end = start;
   let kind = "both";
   if (parts[3] && ISO_DAY.test(parts[3])) {
@@ -83,12 +141,163 @@ export function parseGet(text) {
   } else if (parts[3]) {
     kind = parts[3].toLowerCase();
   }
-  if (end < start) return null;
+  if (!isValidIsoDay(end)) {
+    return {
+      error: "bad_date",
+      message:
+        `Invalid end date: ${end}\n` +
+        "That day does not exist on the calendar.\n" +
+        "Example: use 2023-06-30, not 2023-06-31.",
+    };
+  }
+  if (end < start) {
+    return {
+      error: "bad_range",
+      message: `End date ${end} is before start ${start}.`,
+    };
+  }
   if (!["tick", "ticks", "1s", "bars", "both", "all"].includes(kind)) kind = "both";
   if (kind === "ticks") kind = "tick";
   if (kind === "bars") kind = "1s";
   if (kind === "all") kind = "both";
   return { symbol, start, end, kind };
+}
+
+/** Inline wizard keyboards (callback_data ≤ 64 bytes). Prefix w: */
+export function kbWizardSymbols() {
+  const aliases = ["US30", "XAUUSD", "EURUSD", "BTCUSD"];
+  const row = aliases.map((a) => ({ text: a, callback_data: `w:sym:${a}` }));
+  return {
+    inline_keyboard: [
+      row,
+      [{ text: "Cancel", callback_data: "w:cancel" }],
+    ],
+  };
+}
+
+export function kbWizardYears(prefix, stateTail = "") {
+  // prefix e.g. "w:sy:US30" or "w:ey:US30:2023-04-01"
+  const years = wizardYearOptions();
+  const rows = [];
+  for (let i = 0; i < years.length; i += 4) {
+    rows.push(
+      years.slice(i, i + 4).map((y) => ({
+        text: String(y),
+        callback_data: `${prefix}:${y}`.slice(0, 64),
+      }))
+    );
+  }
+  rows.push([{ text: "Cancel", callback_data: "w:cancel" }]);
+  return { inline_keyboard: rows };
+}
+
+export function kbWizardMonths(prefix) {
+  const rows = [];
+  for (let i = 0; i < 12; i += 4) {
+    const row = [];
+    for (let j = 0; j < 4; j++) {
+      const m = i + j + 1;
+      row.push({
+        text: MONTH_LABELS[m - 1],
+        callback_data: `${prefix}:${String(m).padStart(2, "0")}`.slice(0, 64),
+      });
+    }
+    rows.push(row);
+  }
+  rows.push([{ text: "Cancel", callback_data: "w:cancel" }]);
+  return { inline_keyboard: rows };
+}
+
+export function kbWizardDays(prefix, year, month) {
+  const dim = daysInMonth(year, month);
+  const rows = [];
+  let row = [];
+  for (let d = 1; d <= dim; d++) {
+    const iso = formatIsoDay(year, month, d);
+    const empty = isLikelyEmptySessionDay(iso);
+    const label = empty ? `${d}·` : String(d); // · marks weekend (often empty for US indices)
+    row.push({
+      text: label,
+      callback_data: `${prefix}:${String(d).padStart(2, "0")}`.slice(0, 64),
+    });
+    if (row.length === 7) {
+      rows.push(row);
+      row = [];
+    }
+  }
+  if (row.length) rows.push(row);
+  rows.push([{ text: "Cancel", callback_data: "w:cancel" }]);
+  return { inline_keyboard: rows };
+}
+
+export function kbWizardKind(symbol, start, end) {
+  const base = `w:k:${symbol}:${start}:${end}`;
+  return {
+    inline_keyboard: [
+      [
+        { text: "Tick", callback_data: `${base}:tick`.slice(0, 64) },
+        { text: "1s OHLC", callback_data: `${base}:1s`.slice(0, 64) },
+        { text: "Both", callback_data: `${base}:both`.slice(0, 64) },
+      ],
+      [{ text: "Cancel", callback_data: "w:cancel" }],
+    ],
+  };
+}
+
+export function parseWizardCallback(data) {
+  const raw = String(data || "");
+  if (!raw.startsWith("w:")) return null;
+  if (raw === "w:cancel") return { step: "cancel" };
+  const parts = raw.split(":");
+  // w:sym:US30
+  if (parts[1] === "sym" && parts[2]) return { step: "sym", symbol: parts[2] };
+  // w:sy:US30:2023
+  if (parts[1] === "sy" && parts.length >= 4)
+    return { step: "sy", symbol: parts[2], year: parts[3] };
+  // w:sm:US30:2023:04
+  if (parts[1] === "sm" && parts.length >= 5)
+    return { step: "sm", symbol: parts[2], year: parts[3], month: parts[4] };
+  // w:sd:US30:2023:04:01
+  if (parts[1] === "sd" && parts.length >= 6)
+    return {
+      step: "sd",
+      symbol: parts[2],
+      year: parts[3],
+      month: parts[4],
+      day: parts[5],
+    };
+  // w:ey:US30:2023-04-01:2023
+  if (parts[1] === "ey" && parts.length >= 5)
+    return { step: "ey", symbol: parts[2], start: parts[3], year: parts[4] };
+  // w:em:US30:2023-04-01:2023:06
+  if (parts[1] === "em" && parts.length >= 6)
+    return {
+      step: "em",
+      symbol: parts[2],
+      start: parts[3],
+      year: parts[4],
+      month: parts[5],
+    };
+  // w:ed:US30:2023-04-01:2023:06:30
+  if (parts[1] === "ed" && parts.length >= 7)
+    return {
+      step: "ed",
+      symbol: parts[2],
+      start: parts[3],
+      year: parts[4],
+      month: parts[5],
+      day: parts[6],
+    };
+  // w:k:US30:2023-04-01:2023-06-30:tick
+  if (parts[1] === "k" && parts.length >= 6)
+    return {
+      step: "k",
+      symbol: parts[2],
+      start: parts[3],
+      end: parts[4],
+      kind: parts[5],
+    };
+  return null;
 }
 
 export function findArtifacts(manifest, symbol, day) {
@@ -214,6 +423,8 @@ export function helpText() {
     "Examples:\n" +
     "/get US30 2024-06-12\n" +
     "/get US30 2024-06-01 2024-06-07 both\n\n" +
+    "Or use Get data → symbol → year → month → day (start and end).\n" +
+    "Only real calendar days are listed (no June 31). Weekend days are marked ·.\n\n" +
     "Archived single days are sent immediately via Telegram file_id.\n" +
     "Date ranges are queued for GitHub Actions; when ready you get ephemeral ZIP part(s). Daily channel files remain the permanent archive."
   );
@@ -502,7 +713,154 @@ async function handleGet(token, chatId, userId, text, env) {
   return { ok: true, queued: id, dispatch: dis.ok };
 }
 
-async function handleCallback(token, chatId, messageId, data, env) {
+async function editWizard(token, chatId, messageId, text, reply_markup) {
+  await tg(token, "editMessageText", {
+    chat_id: chatId,
+    message_id: messageId,
+    text,
+    reply_markup,
+  });
+}
+
+async function handleWizard(token, chatId, messageId, data, env, userId) {
+  const w = parseWizardCallback(data);
+  if (!w) {
+    await editWizard(token, chatId, messageId, "Unknown wizard step. Use Get data again.", mainMenuKeyboard());
+    return;
+  }
+  if (w.step === "cancel") {
+    await editWizard(
+      token,
+      chatId,
+      messageId,
+      "Cancelled. Use Get data or /get when ready.",
+      mainMenuKeyboard()
+    );
+    return;
+  }
+  if (w.step === "sym") {
+    await editWizard(
+      token,
+      chatId,
+      messageId,
+      `Symbol: ${w.symbol}\n\nSelect START year:`,
+      kbWizardYears(`w:sy:${w.symbol}`)
+    );
+    return;
+  }
+  if (w.step === "sy") {
+    await editWizard(
+      token,
+      chatId,
+      messageId,
+      `Symbol: ${w.symbol}\nStart year: ${w.year}\n\nSelect START month:`,
+      kbWizardMonths(`w:sm:${w.symbol}:${w.year}`)
+    );
+    return;
+  }
+  if (w.step === "sm") {
+    const y = Number(w.year);
+    const m = Number(w.month);
+    await editWizard(
+      token,
+      chatId,
+      messageId,
+      `Symbol: ${w.symbol}\nStart: ${w.year}-${w.month}\n\nSelect START day:\n(days marked · are weekend — often empty for US indices)`,
+      kbWizardDays(`w:sd:${w.symbol}:${w.year}:${w.month}`, y, m)
+    );
+    return;
+  }
+  if (w.step === "sd") {
+    const start = formatIsoDay(w.year, w.month, w.day);
+    if (!isValidIsoDay(start)) {
+      await editWizard(token, chatId, messageId, `Invalid start day ${start}. Pick again.`, kbWizardSymbols());
+      return;
+    }
+    let note = "";
+    if (isLikelyEmptySessionDay(start)) {
+      note = "\n\nNote: start day is a weekend — often EXPECTED_EMPTY for US cash indices.";
+    }
+    await editWizard(
+      token,
+      chatId,
+      messageId,
+      `Symbol: ${w.symbol}\nStart: ${start}${note}\n\nSelect END year:`,
+      kbWizardYears(`w:ey:${w.symbol}:${start}`)
+    );
+    return;
+  }
+  if (w.step === "ey") {
+    await editWizard(
+      token,
+      chatId,
+      messageId,
+      `Symbol: ${w.symbol}\nStart: ${w.start}\nEnd year: ${w.year}\n\nSelect END month:`,
+      kbWizardMonths(`w:em:${w.symbol}:${w.start}:${w.year}`)
+    );
+    return;
+  }
+  if (w.step === "em") {
+    const y = Number(w.year);
+    const m = Number(w.month);
+    await editWizard(
+      token,
+      chatId,
+      messageId,
+      `Symbol: ${w.symbol}\nStart: ${w.start}\nEnd: ${w.year}-${w.month}\n\nSelect END day:\n(Only real calendar days are listed — no June 31.)`,
+      kbWizardDays(`w:ed:${w.symbol}:${w.start}:${w.year}:${w.month}`, y, m)
+    );
+    return;
+  }
+  if (w.step === "ed") {
+    const end = formatIsoDay(w.year, w.month, w.day);
+    if (!isValidIsoDay(end)) {
+      await editWizard(token, chatId, messageId, `Invalid end day ${end}.`, mainMenuKeyboard());
+      return;
+    }
+    if (end < w.start) {
+      await editWizard(
+        token,
+        chatId,
+        messageId,
+        `End ${end} is before start ${w.start}. Choose Get data again.`,
+        mainMenuKeyboard()
+      );
+      return;
+    }
+    let note = "";
+    if (isLikelyEmptySessionDay(end)) {
+      note = "\nEnd day is a weekend (often empty).";
+    }
+    await editWizard(
+      token,
+      chatId,
+      messageId,
+      `Symbol: ${w.symbol}\nRange: ${w.start} → ${end}${note}\n\nSelect data type:`,
+      kbWizardKind(w.symbol, w.start, end)
+    );
+    return;
+  }
+  if (w.step === "k") {
+    let kind = (w.kind || "both").toLowerCase();
+    if (!["tick", "1s", "both"].includes(kind)) kind = "both";
+    if (!isValidIsoDay(w.start) || !isValidIsoDay(w.end) || w.end < w.start) {
+      await editWizard(token, chatId, messageId, "Invalid range. Start Get data again.", mainMenuKeyboard());
+      return;
+    }
+    await editWizard(
+      token,
+      chatId,
+      messageId,
+      `Submitting:\n/get ${w.symbol} ${w.start} ${w.end} ${kind}`,
+      mainMenuKeyboard()
+    );
+    const cmd = `/get ${w.symbol} ${w.start} ${w.end} ${kind}`;
+    await handleGet(token, chatId, userId, cmd, env);
+    return;
+  }
+}
+
+async function handleCallback(token, chatId, messageId, data, env, userId) {
   if (data === "menu:status") {
     await replyStatus(token, chatId, messageId, env, true);
     return;
@@ -529,9 +887,17 @@ async function handleCallback(token, chatId, messageId, data, env) {
       chat_id: chatId,
       message_id: messageId,
       text:
-        "Send:\n/get SYMBOL YYYY-MM-DD [YYYY-MM-DD] [tick|1s|both]\n\n" +
-        "Example: /get US30 2024-06-12 both",
+        "Get data — guided date picker\n\n" +
+        "1) Symbol\n2) Start year → month → day\n3) End year → month → day\n4) Tick / 1s / Both\n\n" +
+        "Only real calendar days appear (no June 31).\n" +
+        "Weekend days are marked · (often empty for US indices; engine will not crash).\n\n" +
+        "You can still type: /get US30 2024-06-03 2024-06-07 tick",
+      reply_markup: kbWizardSymbols(),
     });
+    return;
+  }
+  if (String(data || "").startsWith("w:")) {
+    await handleWizard(token, chatId, messageId, data, env, userId);
     return;
   }
   await tg(token, "editMessageText", {
@@ -584,7 +950,7 @@ export default {
         return json({ ok: true, unauthorized: true });
       }
       await tg(token, "answerCallbackQuery", { callback_query_id: cq.id });
-      if (chatId != null) await handleCallback(token, chatId, messageId, data, env);
+      if (chatId != null) await handleCallback(token, chatId, messageId, data, env, userId);
       return json({ ok: true, callback: data });
     }
 
@@ -612,14 +978,11 @@ export default {
       await tg(token, "sendMessage", {
         chat_id: chatId,
         text:
-          "Send a request in this form:\n" +
-          "/get SYMBOL YYYY-MM-DD [YYYY-MM-DD] [tick|1s|both]\n\n" +
-          "Examples:\n" +
-          "/get US30 2024-06-12\n" +
-          "/get US30 2024-12-01 2024-12-30 both\n\n" +
-          "Single archived days arrive as files immediately.\n" +
-          "Ranges are processed by GitHub Actions; you receive ZIP part(s) in this chat when ready.",
-        reply_markup: replyMenuKeyboard(),
+          "Get data — guided date picker\n\n" +
+          "Choose symbol, then start/end year → month → day (only real calendar days).\n" +
+          "Weekend days marked · are often empty for US indices; the engine will skip them without crashing.\n\n" +
+          "Or type: /get US30 2024-06-03 2024-06-07 tick",
+        reply_markup: kbWizardSymbols(),
       });
       return json({ ok: true, command: "get_prompt" });
     }
