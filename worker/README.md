@@ -98,3 +98,6 @@ node --test worker/test/worker_logic.test.mjs
 ## Phase 3 (later)
 
 Disable `bot.web` Telegram polling permanently once the Worker is confirmed live.
+
+
+See also repository root **CLOUDFLARE_BUILD.md** for Workers Builds dashboard fields.

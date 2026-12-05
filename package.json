@@ -3,7 +3,11 @@
   "private": true,
   "description": "TR Market Data — Cloudflare Worker entry lives in worker/",
   "scripts": {
-    "deploy:worker": "npx wrangler deploy",
+    "deploy": "wrangler deploy --config wrangler.toml",
+    "deploy:worker": "wrangler deploy --config worker/wrangler.toml",
     "test:worker": "node --test worker/test/worker_logic.test.mjs"
+  },
+  "devDependencies": {
+    "wrangler": "^4.159.0"
   }
 }

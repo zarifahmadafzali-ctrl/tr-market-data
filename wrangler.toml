@@ -1,13 +1,15 @@
-# Root-level Wrangler config so Cloudflare Workers Builds can run
-# `npx wrangler deploy` from the repository root (default CF root).
-# Canonical copy of vars also lives in worker/wrangler.toml for local `cd worker && wrangler deploy`.
+# Used by Cloudflare Workers Builds when deploy runs from the repository root.
+# Dashboard Deploy command (recommended):
+#   npm install && npx wrangler deploy --config wrangler.toml
+# Build command: leave EMPTY (do NOT pip install requirements.txt — that is the Python engine).
 
 name = "tr-market-data"
 main = "worker/src/index.mjs"
 compatibility_date = "2024-11-01"
+workers_dev = true
 
 # Non-secret runtime configuration only.
-# Secrets must remain in the Cloudflare dashboard / `wrangler secret put`.
+# Secrets stay in the Cloudflare dashboard.
 [vars]
 ARCHIVE_MANIFEST_REPO = "zarifahmadafzali-ctrl/tr-market-archive-index"
 ENGINE_DISPATCH_REPO = "zarifahmadafzali-ctrl/tr-market-data"
