@@ -359,6 +359,8 @@ export function mainMenuKeyboard() {
 export function mapMenuText(text) {
   const t = String(text || "").trim();
   const lower = t.toLowerCase();
+  // Strip leading emoji / symbols so "📥 Get data" and "Get data" both match.
+  const stripped = lower.replace(/^[^\p{L}\p{N}]+/u, "").trim();
   const table = {
     "📊 status": "/status",
     "📈 symbols": "/symbols",
@@ -369,6 +371,7 @@ export function mapMenuText(text) {
     status: "/status",
     symbols: "/symbols",
     "get data": "/get",
+    getdata: "/get",
     jobs: "/jobs",
     help: "/help",
     menu: "/start",
@@ -376,7 +379,22 @@ export function mapMenuText(text) {
   };
   if (table[lower]) return table[lower];
   if (table[t]) return table[t];
+  if (table[stripped]) return table[stripped];
+  if (stripped.replace(/\s+/g, "") === "getdata") return "/get";
   return null;
+}
+
+/** Shared prompt: open the guided symbol → date wizard (inline buttons). */
+export function getDataWizardMessage() {
+  return {
+    text:
+      "Get data — guided date picker\n\n" +
+      "Tap a symbol, then Start year → month → day, then End year → month → day, then Tick / 1s / Both.\n\n" +
+      "Only real calendar days are listed (no June 31).\n" +
+      "Weekend days marked · are often empty for US indices.\n\n" +
+      "You can still type:\n/get US30 2024-06-03 2024-06-07 tick",
+    reply_markup: kbWizardSymbols(),
+  };
 }
 
 export const BOT_COMMANDS = [
@@ -631,14 +649,24 @@ async function replyJobs(token, chatId, messageId, env, edit) {
 
 async function handleGet(token, chatId, userId, text, env) {
   const parsed = parseGet(text);
-  if (!parsed || parsed.error) {
+  // Bare "/get" or incomplete args → open guided menu (not a dead usage line only).
+  if (!parsed) {
+    const wiz = getDataWizardMessage();
     await tg(token, "sendMessage", {
       chat_id: chatId,
-      text:
-        (parsed && parsed.message) ||
-        "Usage: /get SYMBOL YYYY-MM-DD [YYYY-MM-DD] [tick|1s|both]\n\nExample: /get US30 2024-12-07 2024-12-14 tick",
+      text: wiz.text,
+      reply_markup: wiz.reply_markup,
     });
-    return { ok: true, error: (parsed && parsed.error) || "bad_args" };
+    return { ok: true, error: "wizard" };
+  }
+  if (parsed.error) {
+    const wiz = getDataWizardMessage();
+    await tg(token, "sendMessage", {
+      chat_id: chatId,
+      text: (parsed.message || "Invalid /get") + "\n\nOr use the buttons below:",
+      reply_markup: wiz.reply_markup,
+    });
+    return { ok: true, error: parsed.error };
   }
 
   const repo = env.ARCHIVE_MANIFEST_REPO;
@@ -883,17 +911,21 @@ async function handleCallback(token, chatId, messageId, data, env, userId) {
     return;
   }
   if (data === "menu:get") {
-    await tg(token, "editMessageText", {
+    const wiz = getDataWizardMessage();
+    // Prefer edit; if the original message cannot be edited, send a new message.
+    const edited = await tg(token, "editMessageText", {
       chat_id: chatId,
       message_id: messageId,
-      text:
-        "Get data — guided date picker\n\n" +
-        "1) Symbol\n2) Start year → month → day\n3) End year → month → day\n4) Tick / 1s / Both\n\n" +
-        "Only real calendar days appear (no June 31).\n" +
-        "Weekend days are marked · (often empty for US indices; engine will not crash).\n\n" +
-        "You can still type: /get US30 2024-06-03 2024-06-07 tick",
-      reply_markup: kbWizardSymbols(),
+      text: wiz.text,
+      reply_markup: wiz.reply_markup,
     });
+    if (!edited || edited.ok === false) {
+      await tg(token, "sendMessage", {
+        chat_id: chatId,
+        text: wiz.text,
+        reply_markup: wiz.reply_markup,
+      });
+    }
     return;
   }
   if (String(data || "").startsWith("w:")) {
@@ -975,14 +1007,11 @@ export default {
     }
     // "Get data" alone is not a full /get — show usage with keyboard
     if (mapped === "/get" && !String(text).trim().toLowerCase().startsWith("/get")) {
+      const wiz = getDataWizardMessage();
       await tg(token, "sendMessage", {
         chat_id: chatId,
-        text:
-          "Get data — guided date picker\n\n" +
-          "Choose symbol, then start/end year → month → day (only real calendar days).\n" +
-          "Weekend days marked · are often empty for US indices; the engine will skip them without crashing.\n\n" +
-          "Or type: /get US30 2024-06-03 2024-06-07 tick",
-        reply_markup: kbWizardSymbols(),
+        text: wiz.text,
+        reply_markup: wiz.reply_markup,
       });
       return json({ ok: true, command: "get_prompt" });
     }

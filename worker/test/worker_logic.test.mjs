@@ -164,3 +164,18 @@ test("parseWizardCallback and keyboards", () => {
   assert.ok(!labels.includes("31"));
   assert.ok(labels.some((t) => String(t).includes("·"))); // weekend mark
 });
+
+test("mapMenuText maps Get data variants", () => {
+  assert.equal(mod.mapMenuText("📥 Get data"), "/get");
+  assert.equal(mod.mapMenuText("Get data"), "/get");
+  assert.equal(mod.mapMenuText("get data"), "/get");
+  assert.equal(mod.mapMenuText("📊 Status"), "/status");
+});
+
+test("getDataWizardMessage includes symbol keyboard", () => {
+  const w = mod.getDataWizardMessage();
+  assert.match(w.text, /guided date picker/i);
+  assert.ok(w.reply_markup.inline_keyboard);
+  const flat = w.reply_markup.inline_keyboard.flat().map((b) => b.callback_data);
+  assert.ok(flat.some((d) => String(d).startsWith("w:sym:")));
+});
